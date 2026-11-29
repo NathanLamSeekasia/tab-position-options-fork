@@ -1,7 +1,7 @@
 import { getSettings } from "@/src/settings/state/appData";
 import { initializeAllStates, needsInitialization } from "@/src/state/initializer";
 import { applyPendingCloseTargetActivation } from "@/src/tabs/pendingCloseTargetActivation";
-import { clearSessionRestoreTab } from "@/src/tabs/sessionRestoreDetector";
+import { clearSessionRestoreTab, noteBrowserEmpty } from "@/src/tabs/sessionRestoreDetector";
 import {
   getActivationHistory,
   getRestoredActivationHistory,
@@ -13,6 +13,7 @@ import { clearPopupTab } from "@/src/tabs/state/popup";
 import type { TabSnapshot } from "@/src/tabs/state/tabSnapshot";
 import {
   getActiveTabSnapshot,
+  getAllTabIds,
   getRestoredTabSnapshot,
   getTabSnapshot,
   getTabSnapshotById,
@@ -107,6 +108,9 @@ export const handleTabRemoved = async (
 
   cleanupTabData(windowId, tabId);
   removeTabFromSnapshot(windowId, tabId);
+  if (getAllTabIds().length === 0) {
+    noteBrowserEmpty();
+  }
 
   if (removeInfo.isWindowClosing) {
     return;

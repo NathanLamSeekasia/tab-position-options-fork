@@ -4,6 +4,7 @@ import { applyPendingCloseTargetActivation } from "@/src/tabs/pendingCloseTarget
 import {
   consumeSessionRestoreActivation,
   isSessionRestoreTab,
+  noteRestoreUserActivation,
 } from "@/src/tabs/sessionRestoreDetector";
 import {
   getActivationHistory,
@@ -52,6 +53,7 @@ export const handleTabActivated = async (activeInfo: { tabId: number; windowId: 
     activeInfo.windowId,
     activeInfo.tabId,
   );
+  noteRestoreUserActivation(activeInfo.windowId, activeInfo.tabId);
 
   if (
     isPopupMoving(activeInfo.tabId) ||

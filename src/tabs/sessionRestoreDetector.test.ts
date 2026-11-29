@@ -1,11 +1,14 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import {
   clearSessionRestoreTab,
+  commitStartupSnapshot,
   consumeSessionRestoreActivation,
+  detectSessionRestoreTab,
   initializeSessionRestoreState,
   isSessionRestoreTab,
   isSessionRestoreWindow,
   markSessionRestoreTabs,
+  noteBrowserEmpty,
   recordNewSessionTab,
   resetSessionRestoreState,
 } from "@/src/tabs/sessionRestoreDetector";
@@ -101,4 +104,91 @@ test("an empty initialized session is distinct from browser startup", async () =
   resetSessionRestoreState();
   expect(await initializeSessionRestoreState()).toBe(false);
   expect(isSessionRestoreTab(1)).toBe(false);
+});
+
+const createdTab = (id: number, overrides: Partial<chrome.tabs.Tab> = {}) =>
+  ({
+    id,
+    windowId: 1,
+    index: id,
+    active: false,
+    pinned: false,
+    discarded: false,
+    status: "loading",
+    ...overrides,
+  }) as chrome.tabs.Tab;
+
+test("discarded, unloaded, and pinned tabs are restored without a url", () => {
+  expect(detectSessionRestoreTab(createdTab(1, { discarded: true, active: true }))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(2, { status: "unloaded" }))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(3, { pinned: true }))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(4))).toBe(false);
+  expect(isSessionRestoreTab(1)).toBe(true);
+  expect(isSessionRestoreWindow(1)).toBe(true);
+});
+
+test("tabs created after a placeholder snapshot keep order until the placeholder closes", () => {
+  commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+  expect(detectSessionRestoreTab(createdTab(2, { active: true }))).toBe(false);
+  expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(4, { openerTabId: 3 }))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(5, { active: true }))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(6, { openerTabId: 1 }))).toBe(false);
+  recordNewSessionTab(7);
+  expect(detectSessionRestoreTab(createdTab(8, { openerTabId: 7 }))).toBe(false);
+  clearSessionRestoreTab(1);
+  expect(detectSessionRestoreTab(createdTab(9))).toBe(false);
+  expect(consumeSessionRestoreActivation(1, 5)).toBe(true);
+  expect(consumeSessionRestoreActivation(1, 5)).toBe(false);
+  expect(isSessionRestoreWindow(1)).toBe(true);
+});
+
+test("an empty startup snapshot restores a burst, then a later tab is normal", () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    commitStartupSnapshot([]);
+    expect(detectSessionRestoreTab(createdTab(1))).toBe(true);
+    expect(detectSessionRestoreTab(createdTab(2, { active: true }))).toBe(true);
+    now += 501;
+    expect(detectSessionRestoreTab(createdTab(3, { active: false }))).toBe(false);
+    expect(detectSessionRestoreTab(createdTab(4, { active: true }))).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a worker restart in the middle of a restore burst keeps classifying tabs", async () => {
+  commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+  expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
+  await vi.waitFor(() => expect(storage.sessionRestoreState).toBeDefined());
+  resetSessionRestoreState();
+  expect(await initializeSessionRestoreState()).toBe(false);
+  expect(isSessionRestoreTab(2)).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(4))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(5, { active: true }))).toBe(true);
+});
+
+test("reopening a closed browser restores the next burst without onStartup", () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    noteBrowserEmpty();
+    expect(detectSessionRestoreTab(createdTab(1, { active: true }))).toBe(false);
+    expect(detectSessionRestoreTab(createdTab(2))).toBe(false);
+    noteBrowserEmpty();
+    expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
+    expect(detectSessionRestoreTab(createdTab(4, { active: true }))).toBe(true);
+    now += 501;
+    expect(detectSessionRestoreTab(createdTab(5))).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a session marked active does not treat later tabs as restored", () => {
+  markSessionRestoreTabs([]);
+  expect(detectSessionRestoreTab(createdTab(1))).toBe(false);
+  expect(detectSessionRestoreTab(createdTab(2, { active: true }))).toBe(false);
 });

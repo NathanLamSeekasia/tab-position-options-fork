@@ -1,7 +1,7 @@
 import { getSettings } from "@/src/settings/state/appData";
 import { initializeAllStates, needsInitialization } from "@/src/state/initializer";
 import { handlePopupUrl } from "@/src/tabs/popup";
-import { markSessionRestoreTabs } from "@/src/tabs/sessionRestoreDetector";
+import { commitStartupSnapshot } from "@/src/tabs/sessionRestoreDetector";
 import {
   consumeLoadingNavigation,
   markRestoredLoadingTab,
@@ -127,7 +127,8 @@ export const handleLoadingPageStartup = async () => {
   const tabsPromise = chrome.tabs.query({}).catch(() => []);
   await initializeAllStates();
   const tabs = await tabsPromise;
-  markSessionRestoreTabs(tabs);
+  // onStartupのqueryは初期化より後に届くことがある。その時点の窓を復元対象として取り直す。
+  commitStartupSnapshot(tabs);
   for (const tab of tabs) {
     if (tab.id !== undefined && !committedTabs.has(tab.id)) {
       markRestoredLoadingTab(tab.id);

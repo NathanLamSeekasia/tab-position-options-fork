@@ -3,7 +3,11 @@ import { getSettings } from "@/src/settings/state/appData";
 import { initializeAllStates, needsInitialization } from "@/src/state/initializer";
 import { handlePopupTabCreated } from "@/src/tabs/popup";
 import { calculateNewTabIndex } from "@/src/tabs/position";
-import { isSessionRestoreTab, recordNewSessionTab } from "@/src/tabs/sessionRestoreDetector";
+import {
+  detectSessionRestoreTab,
+  isSessionRestoreTab,
+  recordNewSessionTab,
+} from "@/src/tabs/sessionRestoreDetector";
 import {
   getActivationHistory,
   getLastActiveTabIdByNewTabId,
@@ -52,7 +56,7 @@ export const handleNewTab = async (tab: chrome.tabs.Tab) => {
     return;
   }
 
-  if (isSessionRestoreTab(tabId)) {
+  if (isSessionRestoreTab(tabId) || detectSessionRestoreTab(tab)) {
     // 初期化で取得した最新snapshotを、復元途中の古いactive情報で上書きしない。
     markRestoredLoadingTab(tabId);
     void refreshWindowTabSnapshot(windowId);

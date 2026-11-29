@@ -5,8 +5,8 @@
 
 import { initializeAppData } from "@/src/settings/state/appData";
 import {
+  commitStartupSnapshot,
   initializeSessionRestoreState,
-  markSessionRestoreTabs,
 } from "@/src/tabs/sessionRestoreDetector";
 import { initializeActivationHistory } from "@/src/tabs/state/activationHistory";
 import { initializeLoadingPageState, markInitialLoadingTabs } from "@/src/tabs/state/loadingPage";
@@ -56,7 +56,7 @@ export const initializeAllStates = async () => {
   ])
     .then(([, , tabs, isFirstSessionInitialization, , isFirstRestoreInitialization]) => {
       if (isFirstRestoreInitialization) {
-        markSessionRestoreTabs(tabs);
+        commitStartupSnapshot(tabs);
       }
       // 起動イベントより先に届く復元navigationも、既存の初期化snapshotで除外する。
       if (isFirstSessionInitialization) {

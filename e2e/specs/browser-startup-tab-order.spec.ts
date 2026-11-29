@@ -129,3 +129,74 @@ for (const behavior of ["first", "last"] as const) {
     }).toPass();
   });
 }
+
+test("asynchronous post-startup restore keeps creation order", async ({
+  context,
+  serviceWorker,
+}) => {
+  await clearExtensionStorage(serviceWorker);
+  const { windowId } = await createWindowWithTabs(serviceWorker, 1);
+  await setExtensionSettings(context, {
+    ...DEFAULT_SETTINGS,
+    newTab: {
+      ...DEFAULT_SETTINGS.newTab,
+      position: "right",
+      urlRules: [{ url: "example.com", position: "first", active: "foreground" }],
+    },
+  });
+  await serviceWorker.evaluate(() => chrome.storage.session.remove("sessionRestoreState"));
+  await simulateServiceWorkerRestart(serviceWorker);
+  await serviceWorker.evaluate(() =>
+    globalThis.__testExports!.tabHandlers.handleLoadingPageStartup(),
+  );
+  const placeholderId = await serviceWorker.evaluate(async windowId => {
+    const tabs = await chrome.tabs.query({ windowId });
+    if (tabs.length !== 1 || tabs[0].id === undefined) {
+      throw new Error("expected one placeholder tab");
+    }
+    return tabs[0].id;
+  }, windowId);
+  const urls = [
+    "about:blank",
+    "about:blank",
+    "about:blank",
+    "about:blank",
+    "https://example.com/restored",
+  ];
+  const created: number[] = [];
+  for (const [index, url] of urls.entries()) {
+    const id = await serviceWorker.evaluate(
+      async ({ windowId, url, active }) =>
+        (await chrome.tabs.create({ windowId, url, active })).id!,
+      { windowId, url, active: index === 2 },
+    );
+    created.push(id);
+  }
+  await serviceWorker.evaluate(id => chrome.tabs.remove(id), placeholderId);
+  await expect(async () => {
+    const tabs = await serviceWorker.evaluate(
+      async windowId =>
+        (await chrome.tabs.query({ windowId })).sort((left, right) => left.index - right.index),
+      windowId,
+    );
+    expect(tabs.map(tab => tab.id)).toEqual(created);
+    expect(tabs.find(tab => tab.active)?.id).toBe(created[2]);
+  }).toPass();
+  const userId = await serviceWorker.evaluate(
+    async ({ windowId, openerTabId }) =>
+      (
+        await chrome.tabs.create({
+          windowId,
+          url: "about:blank",
+          active: false,
+          openerTabId,
+        })
+      ).id!,
+    { windowId, openerTabId: created[2] },
+  );
+  await expect(async () => {
+    expect(
+      await serviceWorker.evaluate(async id => (await chrome.tabs.get(id)).index, userId),
+    ).toBe(3);
+  }).toPass();
+});
