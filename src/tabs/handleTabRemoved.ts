@@ -37,10 +37,21 @@ export const handleTabRemoved = async (
     await initializeAllStates();
   }
 
-  clearSessionRestoreTab(tabId);
+  const isRestorePlaceholderRemoval = clearSessionRestoreTab(tabId);
   clearLoadingTab(tabId);
   clearPopupTab(tabId);
   const windowId = removeInfo.windowId;
+  if (isRestorePlaceholderRemoval) {
+    cleanupTabData(windowId, tabId);
+    removeTabFromSnapshot(windowId, tabId);
+    if (getAllTabIds().length === 0) {
+      noteBrowserEmpty();
+    }
+    if (!removeInfo.isWindowClosing) {
+      void refreshWindowTabSnapshot(windowId);
+    }
+    return;
+  }
   const settings = getSettings();
   const tabs = getTabSnapshot(windowId);
   const closedTab = getTabSnapshotById(windowId, tabId);

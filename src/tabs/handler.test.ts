@@ -3,6 +3,8 @@ import { resetAppDataState, saveSettingsWithVersion } from "@/src/settings/state
 import { initializeAllStates, resetInitializationState } from "@/src/state/initializer";
 import { handleNewTab } from "@/src/tabs/handleNewTab";
 import { setupTabHandlers } from "@/src/tabs/handler";
+import { handleTabActivated } from "@/src/tabs/handleTabActivated";
+import { handleTabRemoved } from "@/src/tabs/handleTabRemoved";
 import {
   clearSessionRestoreTab,
   resetSessionRestoreState,
@@ -15,6 +17,7 @@ import {
   getTabSnapshot,
   removeTabFromSnapshot,
   resetTabSnapshotState,
+  setActiveTabInSnapshot,
 } from "@/src/tabs/state/tabSnapshot";
 import { DEFAULT_SETTINGS, type Settings } from "@/src/types";
 
@@ -216,3 +219,42 @@ test.each([
     expect(chromeApi.update).not.toHaveBeenCalled();
   },
 );
+
+test("closing the startup placeholder does not activate or move restored tabs", async () => {
+  resetHandlerState();
+  const placeholder = restoreTab(1, 0, true);
+  placeholder.status = "complete";
+  const restored = [2, 3, 4, 5].map((id, index) => restoreTab(id, index + 1, id === 4));
+  const live = [placeholder];
+  const chromeApi = installStartupChrome(live);
+  await initializeAllStates();
+  saveSettingsWithVersion({
+    ...DEFAULT_SETTINGS,
+    newTab: { ...DEFAULT_SETTINGS.newTab, position: "right" },
+    afterTabClosing: { activateTab: "last" },
+    tabOnActivate: { behavior: "first" },
+  });
+  for (const tab of restored) {
+    await handleNewTab(tab);
+  }
+  await new Promise(resolve => setTimeout(resolve, 0));
+  live.splice(
+    0,
+    live.length,
+    ...restored.map((tab, index) => ({ ...tab, index, active: tab.id === 4 })),
+  );
+  chromeApi.move.mockClear();
+  chromeApi.update.mockClear();
+
+  await handleTabRemoved(placeholder.id!, { windowId: 1, isWindowClosing: false });
+  await handleTabActivated({ windowId: 1, tabId: 4 });
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(chromeApi.move).not.toHaveBeenCalled();
+  expect(chromeApi.update).not.toHaveBeenCalled();
+  expect(getTabSnapshot(1).map(tab => tab.id)).toEqual([2, 3, 4, 5]);
+
+  setActiveTabInSnapshot(1, 4);
+  await handleTabRemoved(4, { windowId: 1, isWindowClosing: false });
+  expect(chromeApi.update).toHaveBeenCalledWith(5, { active: true });
+});

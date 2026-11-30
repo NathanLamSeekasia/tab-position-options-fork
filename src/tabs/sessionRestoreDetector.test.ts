@@ -9,6 +9,7 @@ import {
   isSessionRestoreWindow,
   markSessionRestoreTabs,
   noteBrowserEmpty,
+  noteRestoreUserActivation,
   recordNewSessionTab,
   resetSessionRestoreState,
 } from "@/src/tabs/sessionRestoreDetector";
@@ -176,12 +177,12 @@ test("reopening a closed browser restores the next burst without onStartup", () 
   try {
     noteBrowserEmpty();
     expect(detectSessionRestoreTab(createdTab(1, { active: true }))).toBe(false);
-    expect(detectSessionRestoreTab(createdTab(2))).toBe(false);
-    noteBrowserEmpty();
-    expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
-    expect(detectSessionRestoreTab(createdTab(4, { active: true }))).toBe(true);
+    recordNewSessionTab(1);
+    expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+    expect(detectSessionRestoreTab(createdTab(3, { active: true }))).toBe(true);
     now += 501;
-    expect(detectSessionRestoreTab(createdTab(5))).toBe(false);
+    expect(detectSessionRestoreTab(createdTab(4))).toBe(false);
+    expect(isSessionRestoreTab(1)).toBe(true);
   } finally {
     clock.mockRestore();
   }
@@ -191,4 +192,107 @@ test("a session marked active does not treat later tabs as restored", () => {
   markSessionRestoreTabs([]);
   expect(detectSessionRestoreTab(createdTab(1))).toBe(false);
   expect(detectSessionRestoreTab(createdTab(2, { active: true }))).toBe(false);
+});
+
+test("a one-tab startup stops treating later tabs as restored", () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+    now += 5_001;
+    expect(detectSessionRestoreTab(createdTab(2))).toBe(false);
+
+    resetSessionRestoreState();
+    now = 1_000;
+    commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+    now += 1_000;
+    expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+    now += 501;
+    expect(detectSessionRestoreTab(createdTab(3, { active: true }))).toBe(false);
+    expect(detectSessionRestoreTab(createdTab(4))).toBe(false);
+
+    resetSessionRestoreState();
+    now = 1_000;
+    commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+    noteRestoreUserActivation(1, 8);
+    expect(detectSessionRestoreTab(createdTab(9))).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("the first active tab of an empty or reopened window stays with the restore burst", () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    commitStartupSnapshot([]);
+    expect(detectSessionRestoreTab(createdTab(1, { active: true, index: 0 }))).toBe(false);
+    recordNewSessionTab(1);
+    expect(detectSessionRestoreTab(createdTab(6, { active: true }))).toBe(false);
+    resetSessionRestoreState();
+    now = 1_000;
+    commitStartupSnapshot([]);
+    expect(detectSessionRestoreTab(createdTab(1, { active: true, index: 0 }))).toBe(false);
+    recordNewSessionTab(1);
+    for (const id of [2, 3, 4, 5]) {
+      expect(detectSessionRestoreTab(createdTab(id, { active: id === 4 }))).toBe(true);
+    }
+    expect(isSessionRestoreTab(1)).toBe(true);
+
+    resetSessionRestoreState();
+    now = 1_000;
+    noteBrowserEmpty();
+    now += 10 * 60 * 1000;
+    expect(detectSessionRestoreTab(createdTab(11, { active: true, index: 0 }))).toBe(false);
+    recordNewSessionTab(11);
+    for (const id of [12, 13, 14, 15]) {
+      expect(detectSessionRestoreTab(createdTab(id, { active: id === 14 }))).toBe(true);
+    }
+    expect(isSessionRestoreTab(11)).toBe(true);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("a window created during startup joins the restore and a popup does not", () => {
+  let now = 1_000;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+    expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+    expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
+    now += 400;
+    const secondWindow = (id: number, active: boolean) =>
+      createdTab(id, { windowId: 2, active, index: id - 10 });
+    expect(detectSessionRestoreTab(secondWindow(10, true))).toBe(false);
+    recordNewSessionTab(10);
+    for (const id of [11, 12, 13]) {
+      expect(detectSessionRestoreTab(secondWindow(id, false))).toBe(true);
+    }
+    expect(isSessionRestoreTab(10)).toBe(true);
+    expect(isSessionRestoreWindow(1)).toBe(true);
+    expect(isSessionRestoreWindow(2)).toBe(true);
+    expect(detectSessionRestoreTab(createdTab(20, { windowId: 3, active: true }))).toBe(false);
+    expect(isSessionRestoreWindow(3)).toBe(false);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test("closing a restored tab after the burst does not keep the startup selection", () => {
+  commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+  expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+  expect(detectSessionRestoreTab(createdTab(3, { active: true }))).toBe(true);
+  expect(clearSessionRestoreTab(3)).toBe(false);
+  expect(consumeSessionRestoreActivation(1, 2)).toBe(false);
+});
+
+test("a startup snapshot that arrives during the burst keeps the remaining tabs", () => {
+  commitStartupSnapshot([{ id: 1, windowId: 1, active: true }]);
+  expect(detectSessionRestoreTab(createdTab(2))).toBe(true);
+  commitStartupSnapshot([
+    { id: 1, windowId: 1, active: true },
+    { id: 2, windowId: 1, active: false },
+  ]);
+  expect(detectSessionRestoreTab(createdTab(3))).toBe(true);
 });

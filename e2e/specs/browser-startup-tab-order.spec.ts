@@ -200,3 +200,94 @@ test("asynchronous post-startup restore keeps creation order", async ({
     ).toBe(3);
   }).toPass();
 });
+
+test("asynchronous multi-window restore keeps order when placeholders close", async ({
+  context,
+  serviceWorker,
+}) => {
+  await clearExtensionStorage(serviceWorker);
+  const { windowId } = await createWindowWithTabs(serviceWorker, 1);
+  await setExtensionSettings(context, {
+    ...DEFAULT_SETTINGS,
+    newTab: {
+      ...DEFAULT_SETTINGS.newTab,
+      position: "right",
+      urlRules: [{ url: "example.com", position: "first", active: "foreground" }],
+    },
+    afterTabClosing: { activateTab: "last" },
+    tabOnActivate: { behavior: "first" },
+  });
+  await serviceWorker.evaluate(() => chrome.storage.session.remove("sessionRestoreState"));
+  await simulateServiceWorkerRestart(serviceWorker);
+  await serviceWorker.evaluate(() =>
+    globalThis.__testExports!.tabHandlers.handleLoadingPageStartup(),
+  );
+  const placeholderId = await serviceWorker.evaluate(async windowId => {
+    const tabs = await chrome.tabs.query({ windowId });
+    if (tabs.length !== 1 || tabs[0].id === undefined) {
+      throw new Error("expected one placeholder tab");
+    }
+    return tabs[0].id;
+  }, windowId);
+  const firstUrls = ["about:blank", "about:blank", "about:blank", "https://example.com/restored"];
+  const firstCreated: number[] = [];
+  for (const [index, url] of firstUrls.entries()) {
+    const id = await serviceWorker.evaluate(
+      async ({ windowId, url, active }) =>
+        (await chrome.tabs.create({ windowId, url, active })).id!,
+      { windowId, url, active: index === 1 },
+    );
+    firstCreated.push(id);
+  }
+  const second = await serviceWorker.evaluate(async () => {
+    const createdWindow = await chrome.windows.create({ url: "about:blank", focused: false });
+    if (createdWindow?.id === undefined) {
+      throw new Error("expected a second window");
+    }
+    const windowId = createdWindow.id;
+    const initialId = (await chrome.tabs.query({ windowId }))[0].id!;
+    const ids = [initialId];
+    for (const url of ["about:blank", "about:blank", "https://example.com/other"]) {
+      ids.push((await chrome.tabs.create({ windowId, url, active: false })).id!);
+    }
+    return { windowId, ids };
+  });
+  await serviceWorker.evaluate(id => chrome.tabs.remove(id), placeholderId);
+  await expect(async () => {
+    const first = await serviceWorker.evaluate(
+      async windowId =>
+        (await chrome.tabs.query({ windowId }))
+          .sort((left, right) => left.index - right.index)
+          .map(tab => ({ id: tab.id, active: tab.active })),
+      windowId,
+    );
+    const secondTabs = await serviceWorker.evaluate(
+      async windowId =>
+        (await chrome.tabs.query({ windowId }))
+          .sort((left, right) => left.index - right.index)
+          .map(tab => ({ id: tab.id, active: tab.active })),
+      second.windowId,
+    );
+    expect(first.map(tab => tab.id)).toEqual(firstCreated);
+    expect(first.find(tab => tab.active)?.id).toBe(firstCreated[1]);
+    expect(secondTabs.map(tab => tab.id)).toEqual(second.ids);
+    expect(secondTabs.find(tab => tab.active)?.id).toBe(second.ids[0]);
+  }).toPass();
+  const userId = await serviceWorker.evaluate(
+    async ({ windowId, openerTabId }) =>
+      (
+        await chrome.tabs.create({
+          windowId,
+          url: "about:blank",
+          active: false,
+          openerTabId,
+        })
+      ).id!,
+    { windowId, openerTabId: firstCreated[1] },
+  );
+  await expect(async () => {
+    expect(
+      await serviceWorker.evaluate(async id => (await chrome.tabs.get(id)).index, userId),
+    ).toBe(2);
+  }).toPass();
+});
